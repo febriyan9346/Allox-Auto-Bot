@@ -183,51 +183,57 @@ class AlloxBot:
             nonce_data = None
             
             for attempt in range(max_retries):
-                res_nonce = session.get(f"https://api.allox.ai/auth/nonce/{address}", timeout=15)
-                if res_nonce.status_code == 429:
-                    self.log("Rate limited (429). Retrying in 10 seconds...", "WARNING")
-                    time.sleep(10)
-                    continue
-                elif res_nonce.status_code != 200:
-                    self.log(f"Failed to get nonce. Status: {res_nonce.status_code}", "ERROR")
-                    return False
-                
-                nonce_data = res_nonce.json()
-                break
+                try:
+                    res_nonce = session.get(f"https://api.allox.ai/auth/nonce/{address}", timeout=15)
+                    if res_nonce.status_code == 429:
+                        self.log(f"Rate limited (429). Retrying in 10s... ({attempt+1}/{max_retries})", "WARNING")
+                        time.sleep(10)
+                        continue
+                    elif res_nonce.status_code != 200:
+                        self.log(f"Failed to get nonce. Status: {res_nonce.status_code}", "ERROR")
+                        return False
+                    
+                    nonce_data = res_nonce.json()
+                    break
+                except Exception as e:
+                    self.log(f"Network error on nonce: {str(e)[:50]}... Retrying ({attempt+1}/{max_retries})", "WARNING")
+                    time.sleep(5)
             
             if not nonce_data:
                 self.log("Failed to get nonce after retries.", "ERROR")
                 return False
                 
             message_to_sign = nonce_data.get("message")
-            
             signable_message = encode_defunct(text=message_to_sign)
             signed_message = Account.sign_message(signable_message, private_key=pk)
-            
             time.sleep(2)
             
             token = None
             for attempt in range(max_retries):
-                res_verify = session.post(
-                    "https://api.allox.ai/auth/verify",
-                    json={"address": address, "signature": signed_message.signature.hex()},
-                    timeout=15
-                )
-                
-                if res_verify.status_code == 429:
-                    self.log("Rate limited (429) on verify. Retrying in 10 seconds...", "WARNING")
-                    time.sleep(10)
-                    continue
-                elif res_verify.status_code not in [200, 201]:
-                    self.log(f"Login failed from server: {res_verify.text}", "ERROR")
-                    return False
+                try:
+                    res_verify = session.post(
+                        "https://api.allox.ai/auth/verify",
+                        json={"address": address, "signature": signed_message.signature.hex()},
+                        timeout=15
+                    )
                     
-                verify_data = res_verify.json()
-                token = verify_data.get("token")
-                break
+                    if res_verify.status_code == 429:
+                        self.log(f"Rate limited on verify. Retrying in 10s... ({attempt+1}/{max_retries})", "WARNING")
+                        time.sleep(10)
+                        continue
+                    elif res_verify.status_code not in [200, 201]:
+                        self.log(f"Login failed from server: {res_verify.text}", "ERROR")
+                        return False
+                        
+                    verify_data = res_verify.json()
+                    token = verify_data.get("token")
+                    break
+                except Exception as e:
+                    self.log(f"Network error on verify: {str(e)[:50]}... Retrying ({attempt+1}/{max_retries})", "WARNING")
+                    time.sleep(5)
             
             if not token:
-                self.log("Login failed: No token received in response", "ERROR")
+                self.log("Login failed: No token received or connection issues", "ERROR")
                 return False
             
             time_str = self.get_wib_time()
@@ -238,41 +244,44 @@ class AlloxBot:
             
             for i, prompt in enumerate(prompts):
                 self.log(f"You: {prompt}", "INFO")
-                
                 chat_payload = {"message": prompt}
-                
                 chat_success = False
+                
                 for attempt in range(max_retries):
-                    res_chat = session.post("https://api.allox.ai/chat/message", headers=auth_headers, json=chat_payload, timeout=30)
-                    
-                    if res_chat.status_code == 429:
-                        self.log("Chat rate limited (429). Waiting 15 seconds...", "WARNING")
-                        time.sleep(15)
-                        continue
-                    elif res_chat.status_code in [200, 201]:
-                        chat_data = res_chat.json()
+                    try:
+                        res_chat = session.post("https://api.allox.ai/chat/message", headers=auth_headers, json=chat_payload, timeout=30)
                         
-                        ai_reply = chat_data.get("message", "No response from AI").replace("\n", " | ")
-                        self.log(f"AI: {ai_reply}", "INFO")
-                        
-                        points = chat_data.get("points", {}).get("earned", 0)
-                        total_points = chat_data.get("points", {}).get("total", 0)
-                        rate_limit = chat_data.get("rateLimit", {}).get("remaining", 0)
-                        
-                        time_str_chat = self.get_wib_time()
-                        print(f"[{time_str_chat}] {Fore.GREEN}[SUCCESS] Chat {i+1}/20 Sent | +{points} Pts | Total: {total_points} | Limit: {rate_limit}{Style.RESET_ALL}")
-                        
-                        if rate_limit <= 0:
-                            self.log("Daily chat limit reached for this account.", "WARNING")
-                            return True
+                        if res_chat.status_code == 429:
+                            self.log(f"Chat rate limited. Waiting 15s... ({attempt+1}/{max_retries})", "WARNING")
+                            time.sleep(15)
+                            continue
+                        elif res_chat.status_code in [200, 201]:
+                            chat_data = res_chat.json()
+                            ai_reply = chat_data.get("message", "No response from AI").replace("\n", " | ")
+                            self.log(f"AI: {ai_reply}", "INFO")
                             
-                        chat_success = True
-                        break
-                    else:
-                        self.log(f"Failed to send chat {i+1}. Status: {res_chat.status_code}", "ERROR")
-                        break
+                            points = chat_data.get("points", {}).get("earned", 0)
+                            total_points = chat_data.get("points", {}).get("total", 0)
+                            rate_limit = chat_data.get("rateLimit", {}).get("remaining", 0)
+                            
+                            time_str_chat = self.get_wib_time()
+                            print(f"[{time_str_chat}] {Fore.GREEN}[SUCCESS] Chat {i+1}/20 Sent | +{points} Pts | Total: {total_points} | Limit: {rate_limit}{Style.RESET_ALL}")
+                            
+                            if rate_limit <= 0:
+                                self.log("Daily chat limit reached for this account.", "WARNING")
+                                return True
+                                
+                            chat_success = True
+                            break
+                        else:
+                            self.log(f"Failed to send chat {i+1}. Status: {res_chat.status_code}", "ERROR")
+                            break
+                    except Exception as e:
+                        self.log(f"Network error on chat {i+1}: {str(e)[:50]}... Retrying ({attempt+1}/{max_retries})", "WARNING")
+                        time.sleep(5)
                 
                 if not chat_success:
+                    self.log(f"Skipping remaining chats for this account due to persistent errors.", "ERROR")
                     break
                     
                 time.sleep(random.randint(10, 20))
@@ -280,7 +289,7 @@ class AlloxBot:
             return True
             
         except Exception as e:
-            self.log(f"Error processing account: {str(e)}", "ERROR")
+            self.log(f"Unexpected error processing account: {str(e)}", "ERROR")
             return False
 
     def run(self):
@@ -309,13 +318,11 @@ class AlloxBot:
             print(f"{Fore.CYAN}------------------------------------------------------------{Style.RESET_ALL}")
             
             prompts = self.get_daily_prompts()
-            
             success_count = 0
             total_accounts = len(accounts)
             
             for i, pk in enumerate(accounts):
                 proxy = all_proxies[i % len(all_proxies)] if all_proxies else None
-                
                 is_success = self.process_account(pk, proxy, prompts, i + 1, total_accounts)
                 if is_success:
                     success_count += 1
