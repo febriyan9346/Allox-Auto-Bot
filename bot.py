@@ -115,21 +115,51 @@ class AlloxBot:
 
     def get_daily_prompts(self):
         prompts = []
-        try:
-            res = requests.get("https://cointelegraph.com/rss", timeout=10)
-            if res.status_code == 200:
-                root = ET.fromstring(res.text)
-                items = root.findall('./channel/item/title')
-                for item in items:
-                    title = item.text.strip()
-                    prompts.append(f"Can you explain this crypto news: {title}?")
-                    if len(prompts) >= 20:
-                        break
-        except Exception:
-            pass
+        rss_feeds = [
+            "https://cointelegraph.com/rss",
+            "https://www.coindesk.com/arc/outboundfeeds/rss/",
+            "https://decrypt.co/feed",
+            "https://news.bitcoin.com/feed/"
+        ]
+        
+        random.shuffle(rss_feeds)
+        
+        for feed in rss_feeds:
+            if len(prompts) >= 20:
+                break
+            try:
+                res = requests.get(feed, timeout=10)
+                if res.status_code == 200:
+                    root = ET.fromstring(res.text)
+                    items = root.findall('./channel/item/title')
+                    for item in items:
+                        title = item.text.strip()
+                        
+                        question_styles = [
+                            f"Can you explain this crypto news: {title}?",
+                            f"What are your thoughts on this event: {title}?",
+                            f"Summarize the impact of this: {title}",
+                            f"Is this bullish or bearish for the market: {title}?",
+                            f"Provide a brief analysis on this headline: {title}"
+                        ]
+                        
+                        prompts.append(random.choice(question_styles))
+                        
+                        if len(prompts) >= 20:
+                            break
+            except Exception:
+                continue
+        
+        fallback_topics = [
+            "DeFi", "NFTs", "Web3 adoption", "Bitcoin halving", 
+            "Ethereum smart contracts", "Layer 2 solutions", 
+            "Crypto regulations", "AI integration in blockchain",
+            "Solana ecosystem", "Zero-knowledge proofs"
+        ]
         
         while len(prompts) < 20:
-            prompts.append(f"Tell me about the latest trend in blockchain technology part {len(prompts) + 1}")
+            topic = random.choice(fallback_topics)
+            prompts.append(f"Tell me about the latest trend in {topic} part {len(prompts) + 1}")
             
         return prompts
 
